@@ -345,7 +345,6 @@
       display: none !important;
     }
 
-    /* 授業画面 */
     .lesson-bar {
       display: flex;
       align-items: center;
@@ -454,7 +453,6 @@
       font-size: 13px;
     }
 
-    /* 診断レポート */
     .report-grid {
       display: grid;
       grid-template-columns: 260px minmax(0, 1fr);
@@ -530,7 +528,6 @@
       <p class="lead">あなたが先生役となり、AIの生徒に自分の言葉で単元を説明して理解度を測ります。</p>
     </section>
 
-    <!-- スタート画面 -->
     <div id="startView">
       <section class="panel">
         <div class="panel-head">
@@ -558,7 +555,7 @@
             <input id="saveSessionCheck" type="checkbox" checked />
             <span>このブラウザタブのセッション中のみ保持する（sessionStorage）</span>
           </label>
-          <div id="apiDetailText" class="api-detail">優先モデル: gemini-2.5-flash / 未入力時はローカル解析で動作</div>
+          <div id="apiDetailText" class="api-detail">優先モデル: gemini-3.5-flash-lite / 未入力時はローカル解析で動作</div>
         </div>
       </section>
 
@@ -642,7 +639,6 @@
       </section>
     </div>
 
-    <!-- 授業画面 -->
     <div id="lessonView" class="hidden">
       <div class="lesson-bar">
         <div>
@@ -698,7 +694,6 @@
       </div>
     </div>
 
-    <!-- 診断レポート画面 -->
     <div id="reportView" class="hidden">
       <section class="panel">
         <div class="panel-head">
@@ -753,7 +748,7 @@
 
   <script>
     const SESSION_KEY = "teachai_gemini_api_key_v1";
-    const PREFERRED_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro"];
+    const PREFERRED_MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
 
     const PERSONAS = {
       junior: {
@@ -775,7 +770,7 @@
 
     const state = {
       apiKey: "",
-      resolvedModel: "gemini-2.5-flash",
+      resolvedModel: "gemini-3.5-flash-lite",
       usingFallback: true,
       topic: "",
       personaId: "junior",
@@ -844,6 +839,8 @@
           return candidate;
         }
       }
+      const liteCandidate = supported.find((name) => name.includes("flash-lite"));
+      if (liteCandidate) return liteCandidate;
       const flashCandidate = supported.find((name) => name.includes("flash"));
       if (flashCandidate) return flashCandidate;
       if (supported.length > 0) return supported[0];
@@ -990,7 +987,7 @@
 
     function localStudentReply(userText, topic, personaId) {
       const lenBonus = Math.min(18, Math.floor(userText.length / 18));
-      const exampleBonus = /たとえば|例え|具体|たとえば|例えば|ケース|日常/.test(userText) ? 8 : 0;
+      const exampleBonus = /たとえば|例え|具体|ケース|日常/.test(userText) ? 8 : 0;
       const logicBonus = /だから|つまり|なぜなら|よって|結果|前提|条件/.test(userText) ? 8 : 0;
       const delta = Math.max(4, lenBonus + exampleBonus + logicBonus);
       const nextScore = Math.min(98, state.understanding + delta);
@@ -1093,7 +1090,7 @@ ${transcript}
       const avgLen = userMsgs.length ? joined.length / userMsgs.length : 0;
 
       const structure = Math.min(95, Math.max(35, Math.round(45 + avgLen * 0.4 + (/まず|次に|最後に|ステップ|手順/.test(joined) ? 15 : 0))));
-      const example = Math.min(95, Math.max(30, Math.round(40 + (/たとえば|例え|具体|ケース|日常|たとえば/.test(joined) ? 28 : 5))));
+      const example = Math.min(95, Math.max(30, Math.round(40 + (/たとえば|例え|具体|ケース|日常/.test(joined) ? 28 : 5))));
       const logic = Math.min(95, Math.max(35, Math.round(42 + (/なぜなら|だから|つまり|よって|前提|条件|理由/.test(joined) ? 25 : 5))));
 
       return {
@@ -1151,7 +1148,6 @@ ${transcript}`;
       $("barExample").style.width = `${report.example}%`;
       $("barLogic").style.width = `${report.logic}%`;
 
-      // 三角レーダー（頂点: 上 (120,24), 右下 (198,158), 左下 (42,158), 中心 (120,113)）
       const cx = 120, cy = 113;
       const rTop = report.structure / 100;
       const rRight = report.example / 100;
@@ -1199,14 +1195,13 @@ ${transcript}`;
       $("startView").classList.remove("hidden");
     }
 
-    // イベント登録
     $("testApiBtn").addEventListener("click", runConnectionTest);
     $("clearApiBtn").addEventListener("click", () => {
       $("apiKeyInput").value = "";
       state.apiKey = "";
       state.usingFallback = true;
       sessionStorage.removeItem(SESSION_KEY);
-      setApiStatus("", "未接続（ローカルフォールバック待機）", "優先モデル: gemini-2.5-flash / 未入力時はローカル解析で動作");
+      setApiStatus("", "未接続（ローカルフォールバック待機）", "優先モデル: gemini-3.5-flash-lite / 未入力時はローカル解析で動作");
     });
     $("saveSessionCheck").addEventListener("change", syncKeyFromInput);
 
