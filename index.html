@@ -566,16 +566,16 @@
         </div>
         <div class="api-row">
           <div class="api-input-wrap">
-            <input id="topicInput" type="text" placeholder="例：光合成、複利計算、供給と需要、慣性の法則..." />
+            <input id="topicInput" type="text" placeholder="例：滑車、光合成、複利計算、供給と需要..." />
           </div>
           <button id="clearTopicBtn" type="button">クリア</button>
         </div>
         <div class="presets">
           <span class="preset-label">プリセット：</span>
+          <button class="chip" type="button" data-topic="滑車">滑車</button>
           <button class="chip" type="button" data-topic="光合成">光合成</button>
           <button class="chip" type="button" data-topic="複利計算">複利計算</button>
           <button class="chip" type="button" data-topic="供給と需要">供給と需要</button>
-          <button class="chip" type="button" data-topic="慣性の法則">慣性の法則</button>
         </div>
       </section>
 
@@ -754,17 +754,20 @@
       junior: {
         id: "junior",
         name: "素直な後輩",
-        stylePrompt: "あなたは素直で礼儀正しい後輩です。教わったことを丁寧に整理しながら、わからない言葉や手順のつながりを素直に質問してください。"
+        stylePrompt:
+          "あなたは素直で礼儀正しい後輩です。教わったことを丁寧に整理しながら、いま先生（ユーザー）が直前に説明した内容だけに反応し、わからない言葉や手順のつながりを素直に質問してください。"
       },
       curious: {
         id: "curious",
         name: "疑問だらけの小学生",
-        stylePrompt: "あなたは好奇心旺盛な小学生です。難しい言葉は噛み砕いてほしいと頼み、「どうして？」「たとえばどんなとき？」と身近な例や理由をストレートに聞いてください。"
+        stylePrompt:
+          "あなたは好奇心旺盛な小学生です。いま先生（ユーザー）が直前に話した内容だけに反応し、難しい言葉は噛み砕いてほしいと頼み、「どうして？」「たとえばどんなとき？」と身近な例や理由をストレートに聞いてください。"
       },
       critic: {
         id: "critic",
         name: "ツッコミ鋭い論破王",
-        stylePrompt: "あなたは論理を重視する鋭い聞き手です。説明の前提条件、例外、因果関係の飛躍に冷静にツッコミを入れ、より厳密な説明を引き出してください。"
+        stylePrompt:
+          "あなたは論理を重視する鋭い聞き手です。いま先生（ユーザー）が直前に述べた説明だけに反応し、前提条件の抜け漏れ、例外、因果関係の飛躍に冷静にツッコミを入れ、より厳密な説明を引き出してください。"
       }
     };
 
@@ -776,7 +779,8 @@
       personaId: "junior",
       understanding: 15,
       turnCount: 0,
-      history: []
+      history: [],
+      isSending: false
     };
 
     const $ = (id) => document.getElementById(id);
@@ -847,7 +851,16 @@
       throw new Error("generateContent対応モデルが見つかりませんでした");
     }
 
-    async function callGeminiText(promptText, jsonSchema = null) {
+    function buildGeminiContents() {
+      // 直前の対話履歴を user / model ロールに変換して送信し、ターンずれを防ぐ
+      const contents = state.history.map((m) => ({
+        role: m.role === "user" ? "user" : "model",
+        parts: [{ text: m.text }]
+      }));
+      return contents;
+    }
+
+    async function callGeminiWithContents(systemInstructionText, contents, jsonSchema = null) {
       const key = syncKeyFromInput();
       if (!key) {
         throw new Error("APIキーが入力されていません");
@@ -860,7 +873,7 @@
       let lastError = null;
       for (const modelName of candidateOrder) {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(key)}`;
-        const generationConfig = { temperature: 0.6 };
+        const generationConfig = { temperature: 0.55 };
         if (jsonSchema) {
           generationConfig.responseMimeType = "application/json";
           generationConfig.responseSchema = jsonSchema;
@@ -869,7 +882,8 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: promptText }] }],
+            systemInstruction: { parts: [{ text: systemInstructionText }] },
+            contents,
             generationConfig
           })
         });
@@ -890,7 +904,7 @@
 
       const discovered = await discoverGenerateModel(key);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(discovered)}:generateContent?key=${encodeURIComponent(key)}`;
-      const generationConfig = { temperature: 0.6 };
+      const generationConfig = { temperature: 0.55 };
       if (jsonSchema) {
         generationConfig.responseMimeType = "application/json";
         generationConfig.responseSchema = jsonSchema;
@@ -899,7 +913,8 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: promptText }] }],
+          systemInstruction: { parts: [{ text: systemInstructionText }] },
+          contents,
           generationConfig
         })
       });
@@ -922,7 +937,10 @@
       }
       setApiStatus("warn", "接続テスト中...", "利用可能モデルを確認しています");
       try {
-        const result = await callGeminiText("「接続OK」とだけ短く返答してください。");
+        const result = await callGeminiWithContents(
+          "短く返答してください。",
+          [{ role: "user", parts: [{ text: "接続OKとだけ返答してください。" }] }]
+        );
         state.usingFallback = false;
         setApiStatus("ok", `接続成功 (${result.model})`, `アクティブモデル: ${result.model}`);
         showToast(`Gemini API (${result.model}) に接続しました`, "ok");
@@ -933,10 +951,11 @@
       }
     }
 
-    function appendMessage(role, text) {
+    function appendMessage(role, text, extraId = "") {
       const box = $("chatBox");
       const wrap = document.createElement("div");
       wrap.className = `msg ${role}`;
+      if (extraId) wrap.id = extraId;
       const roleLabel = document.createElement("div");
       roleLabel.className = "msg-role";
       roleLabel.textContent = role === "student" ? `生徒（${PERSONAS[state.personaId].name}）` : "あなた（先生）";
@@ -946,6 +965,7 @@
       wrap.appendChild(body);
       box.appendChild(wrap);
       box.scrollTop = box.scrollHeight;
+      return wrap;
     }
 
     function updateUnderstanding(nextVal, moodText = "") {
@@ -986,58 +1006,63 @@
     }
 
     function localStudentReply(userText, topic, personaId) {
-      const lenBonus = Math.min(18, Math.floor(userText.length / 18));
-      const exampleBonus = /たとえば|例え|具体|ケース|日常/.test(userText) ? 8 : 0;
-      const logicBonus = /だから|つまり|なぜなら|よって|結果|前提|条件/.test(userText) ? 8 : 0;
+      const lenBonus = Math.min(16, Math.floor(userText.length / 20));
+      const exampleBonus = /たとえば|例え|具体|ケース|日常|クレーン|井戸/.test(userText) ? 8 : 0;
+      const logicBonus = /だから|つまり|なぜなら|よって|結果|前提|条件|仕事|力/.test(userText) ? 8 : 0;
       const delta = Math.max(4, lenBonus + exampleBonus + logicBonus);
       const nextScore = Math.min(98, state.understanding + delta);
 
+      const trimmed = userText.replace(/\s+/g, " ").slice(0, 28);
       let reply = "";
       if (personaId === "curious") {
-        reply = `「${topic}」の説明ありがとう！${exampleBonus ? "具体例があってイメージしやすいよ。" : "もし身近な例があれば、それも教えてほしいな。"} ちなみに、なぜそのしくみになるのか、もう一歩だけ教えて？`;
+        reply = `「${trimmed}${userText.length > 28 ? "…" : ""}」について教えてくれてありがとう！${exampleBonus ? "具体例があってわかりやすいよ。" : "もし身近な例があれば、それも教えてほしいな。"} なんでそうなるのか、もう少しだけ教えて？`;
       } else if (personaId === "critic") {
-        reply = `「${topic}」についての説明を確認しました。${logicBonus ? "因果関係は追えますが、" : "論理のつながりをもう少し明確にしたいです。"} この説明が成り立つための「前提条件」や、当てはまらないケースがあれば教えてください。`;
+        reply = `「${trimmed}${userText.length > 28 ? "…" : ""}」という説明ですね。${logicBonus ? "筋道は追えますが、" : "理由や前提条件をもう少しはっきりさせたいです。"} この説明が成り立つ条件や、例外になりそうな場面はありますか？`;
       } else {
-        reply = `「${topic}」について整理できました。${lenBonus >= 8 ? "要点をまとめて話してくださったのでわかりやすいです。" : "もう少し詳しく教えていただけると助かります。"} 次のステップとして、一番大事なポイントを一言でいうと何になりますか？`;
+        reply = `「${trimmed}${userText.length > 28 ? "…" : ""}」という点、なるほどと思いました。${lenBonus >= 8 ? "要点をまとめて話してくださったので整理しやすいです。" : "もう少し詳しく教えていただけると助かります。"} 今の説明の中で、特に気をつけるべき点があれば教えてください。`;
       }
 
       return { reply, understanding: nextScore };
     }
 
     async function handleSendReply() {
+      if (state.isSending) return;
       const text = $("replyInput").value.trim();
       if (!text) {
         showToast("説明文を入力してください", "err");
         return;
       }
 
+      state.isSending = true;
+      $("sendReplyBtn").disabled = true;
       $("replyInput").value = "";
       $("hintBox").classList.add("hidden");
+
       state.turnCount += 1;
       $("turnCountText").textContent = String(state.turnCount);
-      appendMessage("user", text);
-      state.history.push({ role: "user", text });
 
-      $("sendReplyBtn").disabled = true;
+      // 先生の発言を履歴と画面に追加
+      state.history.push({ role: "user", text });
+      appendMessage("user", text);
+
+      const thinkingEl = appendMessage("student", "返答を考えています...", "thinkingMsg");
       const persona = PERSONAS[state.personaId];
 
       try {
         if (!state.apiKey) {
           throw new Error("no-key");
         }
-        const transcript = state.history
-          .map((m) => `${m.role === "user" ? "先生" : "生徒"}: ${m.text}`)
-          .join("\n");
 
-        const prompt = `${persona.stylePrompt}
+        const systemInstruction = `${persona.stylePrompt}
 学習テーマ: ${state.topic}
 現在の理解度: ${state.understanding}%
 
-これまでの対話:
-${transcript}
+厳守事項:
+- あなたは「生徒」であり、先生役として課題を質問したり模範解答を促したりしないでください。
+- 必ず「先生の直前の発言」の内容を直接受け止めて返答してください。
+- 出力はJSON形式（{"reply": "生徒の返答", "understanding": 0から100の整数}）のみにしてください。`;
 
-先生の最新説明を受けて、生徒としての返信と、更新後の理解度（0〜100の整数）をJSONで返してください。`;
-
+        const contents = buildGeminiContents();
         const schema = {
           type: "OBJECT",
           properties: {
@@ -1047,29 +1072,33 @@ ${transcript}
           required: ["reply", "understanding"]
         };
 
-        const { text: rawJson, model } = await callGeminiText(prompt, schema);
+        const { text: rawJson, model } = await callGeminiWithContents(systemInstruction, contents, schema);
         const parsed = JSON.parse(rawJson);
-        const replyText = String(parsed.reply || "").trim();
+        const replyText = String(parsed.reply || "").trim() || "ありがとうございます。もう少し詳しく教えてください。";
         const nextU = Number.isFinite(Number(parsed.understanding))
           ? Number(parsed.understanding)
           : state.understanding + 8;
 
+        thinkingEl.remove();
         state.usingFallback = false;
         setApiStatus("ok", `接続中 (${model})`, `アクティブモデル: ${model}`);
-        appendMessage("student", replyText);
         state.history.push({ role: "student", text: replyText });
+        appendMessage("student", replyText);
         updateUnderstanding(nextU);
       } catch (err) {
+        thinkingEl.remove();
         if (err.message !== "no-key") {
           state.usingFallback = true;
           setApiStatus("warn", "ローカルフォールバック動作中", err.message);
         }
         const fb = localStudentReply(text, state.topic, state.personaId);
-        appendMessage("student", fb.reply);
         state.history.push({ role: "student", text: fb.reply });
+        appendMessage("student", fb.reply);
         updateUnderstanding(fb.understanding);
       } finally {
+        state.isSending = false;
         $("sendReplyBtn").disabled = false;
+        $("replyInput").focus();
       }
     }
 
@@ -1112,8 +1141,14 @@ ${transcript}
           const transcript = state.history
             .map((m) => `${m.role === "user" ? "先生" : "生徒"}: ${m.text}`)
             .join("\n");
-          const prompt = `以下の学習テーマ「${state.topic}」における説明対話を評価し、0〜100の3軸スコア（structure, example, logic）と日本語のフィードバック（strength, gap, next）をJSONで返してください。
-${transcript}`;
+          const systemInstruction =
+            "学習テーマの説明対話を評価し、0〜100の3軸スコア（structure, example, logic）と日本語のフィードバック（strength, gap, next）をJSONで返してください。";
+          const contents = [
+            {
+              role: "user",
+              parts: [{ text: `学習テーマ「${state.topic}」の対話ログ:\n${transcript}` }]
+            }
+          ];
           const schema = {
             type: "OBJECT",
             properties: {
@@ -1126,7 +1161,7 @@ ${transcript}`;
             },
             required: ["structure", "example", "logic", "strength", "gap", "next"]
           };
-          const { text } = await callGeminiText(prompt, schema);
+          const { text } = await callGeminiWithContents(systemInstruction, contents, schema);
           const parsed = JSON.parse(text);
           report = {
             structure: Math.max(0, Math.min(100, Number(parsed.structure) || report.structure)),
@@ -1167,10 +1202,12 @@ ${transcript}`;
     }
 
     function startLesson() {
-      const topic = $("topicInput").value.trim() || "光合成";
+      const topic = $("topicInput").value.trim() || "滑車";
       state.topic = topic;
       state.turnCount = 0;
       state.history = [];
+      state.isSending = false;
+      $("sendReplyBtn").disabled = false;
       $("chatBox").innerHTML = "";
       $("hintBox").classList.add("hidden");
       $("turnCountText").textContent = "0";
@@ -1181,8 +1218,8 @@ ${transcript}`;
       updateUnderstanding(15, "説明を待っています");
 
       const opening = `こんにちは！今日は「${topic}」について教えてもらえるのを楽しみにしています。まずは全体像や大事なポイントから教えてください。`;
-      appendMessage("student", opening);
       state.history.push({ role: "student", text: opening });
+      appendMessage("student", opening);
 
       $("startView").classList.add("hidden");
       $("reportView").classList.add("hidden");
